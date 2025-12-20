@@ -1,4 +1,4 @@
-unit DelphiShader.Forms.Main;
+﻿unit DelphiShader.Forms.Main;
 
 interface
 
@@ -58,6 +58,7 @@ type
     procedure Button1Click(Sender: TObject);
     procedure ListView1DblClick(Sender: TObject);
     procedure pbDblClick(Sender: TObject);
+    procedure btnCaptureClick(Sender: TObject);
   private
     procedure UpdateShader;
     procedure OnProgress(p, t: Integer);
@@ -66,6 +67,7 @@ type
     procedure CreateAllThumbnails;
     procedure FilterShaderList;
     procedure Freeze;
+    function GetUniqueFileName(const BaseDir, BaseName, Extension: string): string;
   public
     DrawingBuffer   : TBitmap32;
     Shader          : TShader;
@@ -73,19 +75,6 @@ type
     ThumbnailShaders: TShaderList;
     VisibleShaders  : TList<TShader>;
   end;
-  {
-    TThumbnailThread = class(TThread)
-    private
-    ThumbnailSize : integer;
-    Flames : TStringList;
-    FileName : string;
-    Initialized : boolean;
-    public
-    constructor Create(SourceFile : string; FlameNames : TstringList);
-    destructor Destroy; override;
-    procedure Execute; override;
-    end;
-  }
 
 var
   frmMain: TfrmMain;
@@ -98,8 +87,6 @@ uses Math, DelphiShader.Forms.Progress;
 
 procedure TfrmMain.ApplicationEvents1Exception(Sender: TObject; E: Exception);
 begin
-  // Timer1.Enabled := False;
-  // Timer3.Enabled := False;
   StatusBar1.SimpleText := E.Message;
 end;
 
@@ -110,7 +97,6 @@ end;
 
 procedure TfrmMain.FormCreate(Sender: TObject);
 begin
-  // disable theme on statbusbar, so we can paint a custom one
   ThumbnailsLarge.Width  := THUMBNAIL_SIZE;
   ThumbnailsLarge.Height := THUMBNAIL_SIZE;
 
@@ -121,17 +107,6 @@ begin
   DrawingBuffer.ResamplerClassName := 'TLinearResampler';
   DrawingBuffer.SetSize(512, 288);
   ListView1.Clear;
-
-  // Shader := ReliefTunnel;
-  {
-    thread := TThumbnailThread.Create(FileName, FFlames);
-    case sel of
-    0: MainForm.ListView1.Selected := MainForm.ListView1.Items[MainForm.ListView1.Items.Count - 1];
-    1: MainForm.ListView1.Selected := MainForm.ListView1.Items[0];
-    2: // do nothing
-    end;
-    thread.Resume;
-  }
 
   Sleep(100);
   VisibleShaders := TList<TShader>.Create;
@@ -321,42 +296,6 @@ begin
   end;
   frmProgress.Hide;
 
-  {
-    for j := 0 to threads-1 do
-    begin
-    sa[j] := TShaderList.Create;
-    end;
-
-    j := 0;
-
-    for ShaderKey in Shaders do
-    begin
-    sa[j mod threads].Add(ShaderKey);
-    Inc(j);
-    end;
-
-    TThread.CreateAnonymousThread(
-    procedure var l:TShaderList; s:TSp;
-    begin
-    l := sa[0];
-    for s in l  do Render(s.Key, s.Value);
-    end).Start;
-
-    TThread.CreateAnonymousThread(
-    procedure var l:TShaderList; s:TSp;
-    begin
-    l := sa[1];
-    for s in l  do Render(s.Key, s.Value);
-    end).Start;
-
-    TThread.CreateAnonymousThread(
-    procedure var l:TShaderList; s:TSp;
-    begin
-    l := sa[2];
-    for s in l  do Render(s.Key, s.Value);
-    end).Start;
-
-  }
   Timer1.Enabled := True;
   ListView1.Enabled := True;
 end;
@@ -625,6 +564,66 @@ begin
   RenderFiles(self);
 end;
 
+procedure TfrmMain.btnCaptureClick(Sender: TObject);
+var
+  SaveDialog: TSaveDialog;
+  SavePath: string;
+  Bmp: TBitmap;
+  Png: TPngImage;
+begin
+  SaveDialog := TSaveDialog.Create(nil);
+  try
+    SaveDialog.Filter := 'PNG Images (*.png)|*.png';
+    SaveDialog.DefaultExt := 'png';
+    SaveDialog.FileName := 'capture.png';
+    SaveDialog.InitialDir := TPath.GetDocumentsPath; // 默认目录设为文档目录，用户可以修改
+
+    // 设置默认目录为桌面
+    SaveDialog.InitialDir := TPath.Combine(TPath.GetHomePath, 'Desktop');
+
+    if SaveDialog.Execute then
+    begin
+      SavePath := SaveDialog.FileName;
+
+      // 确保文件名是唯一的
+      SavePath := GetUniqueFileName(TPath.GetDirectoryName(SavePath), TPath.GetFileNameWithoutExtension(SavePath), TPath.GetExtension(SavePath));
+
+      // 将 DrawingBuffer 保存为 PNG
+      Bmp := TBitmap.Create;
+      try
+        Bmp.Assign(DrawingBuffer);
+        Png := TPngImage.Create;
+        try
+          Png.Assign(Bmp);
+          Png.SaveToFile(SavePath);
+          ShowMessage('截图已保存到: ' + SavePath);
+        finally
+          Png.Free;
+        end;
+      finally
+        Bmp.Free;
+      end;
+    end;
+  finally
+    SaveDialog.Free;
+  end;
+
+end;
+
+function TfrmMain.GetUniqueFileName(const BaseDir, BaseName, Extension: string): string;
+var
+  Counter: Integer;
+begin
+  Result := TPath.Combine(BaseDir, BaseName + Extension);
+  Counter := 1;
+  
+  while TFile.Exists(Result) do
+  begin
+    Result := TPath.Combine(BaseDir, Format('%s（%d）%s', [BaseName, Counter, Extension]));
+    Inc(Counter);
+  end;
+end;
+
 procedure TfrmMain.CreateAllThumbnails;
 var
   ShaderPair: TShaderPair;
@@ -659,7 +658,7 @@ begin
 
         for s in ThumbnailShaders do
         begin
-          TThread.Synchronize(TThread.CurrentThread,
+          TThread.Synchronize(nil,
             procedure
             begin
               li := ListView1.Items.Add;
@@ -668,7 +667,7 @@ begin
 
           with li do
           begin
-            TThread.Synchronize(TThread.CurrentThread,
+            TThread.Synchronize(nil,
               procedure
               begin
                 Caption := s.Key;
@@ -681,7 +680,7 @@ begin
             s.Value.Image.Bitmap.DrawTo(b);
 
 
-            TThread.Synchronize(TThread.CurrentThread,
+            TThread.Synchronize(nil,
               procedure
               var
                 bmp: TBitmap;
@@ -701,7 +700,7 @@ begin
 
               end);
           end;
-          TThread.Synchronize(TThread.CurrentThread,
+          TThread.Synchronize(nil,
             procedure begin
               FilterShaderList;
             end);
